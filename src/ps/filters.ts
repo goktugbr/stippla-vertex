@@ -1,0 +1,37 @@
+// PostScript süzgeçleri. Her çözücü, kaynaktan kaç bayt kullandığını da bildirir.
+export interface Out { d: Uint8Array; used: number }
+class Buf { b = new Uint8Array(4096); n = 0; push(v: number) { if (this.n === this.b.length) { const q = new Uint8Array(this.n * 2); q.set(this.b); this.b = q; } this.b[this.n++] = v; } get out() { return this.b.slice(0, this.n); } }
+export const hexVal = (c: number) => c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+
+export function asciiHex(s: Uint8Array, at = 0): Out { const o = new Buf(); let i = at, h = -1; for (; i < s.length; i++) { if (s[i] === 62) { i++; break; } const v = hexVal(s[i]); if (v < 0) continue; if (h < 0) h = v; else { o.push(h << 4 | v); h = -1; } } if (h >= 0) o.push(h << 4); return { d: o.out, used: i - at }; }
+export function ascii85(s: Uint8Array, at = 0): Out {
+  const o = new Buf(), g: number[] = []; let i = at; for (; i < s.length; i++) { const c = s[i]; if (c === 126) { i++; while (i < s.length && s[i] !== 62) i++; i++; break; } if (c === 122 && !g.length) { for (let k = 0; k < 4; k++) o.push(0); continue; } if (c < 33 || c > 117) continue; g.push(c - 33); if (g.length === 5) { let v = 0; for (const x of g) v = v * 85 + x; for (let k = 3; k >= 0; k--) o.push(Math.floor(v / 256 ** k) & 255); g.length = 0; } }
+  if (g.length > 1) { const n = g.length - 1; while (g.length < 5) g.push(84); let v = 0; for (const x of g) v = v * 85 + x; for (let k = 3; k > 3 - n; k--) o.push(Math.floor(v / 256 ** k) & 255); } return { d: o.out, used: Math.min(i, s.length) - at };
+}
+export function runLength(s: Uint8Array, at = 0): Out { const o = new Buf(); let i = at; while (i < s.length) { const n = s[i++]; if (n === 128) break; if (n < 128) { for (let k = 0; k <= n && i < s.length; k++) o.push(s[i++]); } else { const v = s[i++]; for (let k = 0; k < 257 - n; k++) o.push(v); } } return { d: o.out, used: i - at }; }
+export function lzw(s: Uint8Array, at = 0, early = 1): Out {
+  const o = new Buf(); let i = at, bits = 0, nb = 0, w = 9, tab: Uint8Array[] = [], prev: Uint8Array | null = null; const reset = () => { tab = []; for (let k = 0; k < 256; k++) tab.push(Uint8Array.of(k)); tab.push(new Uint8Array(), new Uint8Array()); w = 9; prev = null; }; reset();
+  for (; ;) { while (nb < w) { if (i >= s.length) return { d: o.out, used: i - at }; bits = (bits << 8 | s[i++]) & 0xffffff; nb += 8; } const c = bits >> (nb - w) & ((1 << w) - 1); nb -= w; if (c === 256) { reset(); continue; } if (c === 257) break; const p: Uint8Array | null = prev; let e = tab[c]; if (!e) { if (!p) break; e = new Uint8Array(p.length + 1); e.set(p); e[p.length] = p[0]; } for (const v of e) o.push(v); if (p && tab.length < 4096) { const q = new Uint8Array(p.length + 1); q.set(p); q[p.length] = e[0]; tab.push(q); } prev = e; const n = tab.length + early; w = n >= 2048 ? 12 : n >= 1024 ? 11 : n >= 512 ? 10 : 9; }
+  return { d: o.out, used: i - at };
+}
+/** Kaç bayt okunduğu gerektiği için açma burada yapılır. */
+export function inflate(s: Uint8Array, at = 0): Out {
+  let i = at, bits = 0, nb = 0; const o = new Buf(), take = (n: number) => { while (nb < n) { if (i >= s.length) throw new Error('flate'); bits |= s[i++] << nb; nb += 8; } const v = bits & ((1 << n) - 1); bits >>>= n; nb -= n; return v; };
+  const tree = (l: number[]) => { const c = new Uint16Array(16), off = new Uint16Array(16); for (const x of l) c[x]++; c[0] = 0; for (let k = 1; k < 16; k++) off[k] = off[k - 1] + c[k - 1]; const sym = new Uint16Array(l.length); l.forEach((x, k) => { if (x) sym[off[x]++] = k; }); return { c, sym }; }, read = (t: { c: Uint16Array; sym: Uint16Array }) => { let code = 0, first = 0, ix = 0; for (let k = 1; k < 16; k++) { code |= take(1); const n = t.c[k]; if (code - n < first) return t.sym[ix + code - first]; ix += n; first = (first + n) << 1; code <<= 1; } throw new Error('flate'); };
+  const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258], LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0], DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577], DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  try {
+    if ((s[i] & 15) === 8 && ((s[i] << 8 | s[i + 1]) % 31) === 0) i += 2; let last = 0; while (!last) {
+      last = take(1); const k = take(2); if (k === 3) throw new Error('flate'); if (k === 0) { bits = nb = 0; const n = s[i] | s[i + 1] << 8; i += 4; for (let q = 0; q < n && i < s.length; q++) o.push(s[i++]); continue; }
+      let L, D; if (k === 1) { L = tree(Array.from({ length: 288 }, (_, q) => q < 144 ? 8 : q < 256 ? 9 : q < 280 ? 7 : 8)); D = tree(Array<number>(30).fill(5)); } else { const nl = take(5) + 257, nd = take(5) + 1, nc = take(4) + 4, cl = Array<number>(19).fill(0); for (let q = 0; q < nc; q++) cl[[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15][q]] = take(3); const T = tree(cl), l: number[] = []; while (l.length < nl + nd) { const c = read(T); if (c < 16) l.push(c); else { const v = c === 16 ? l[l.length - 1] : 0, n = c === 16 ? 3 + take(2) : c === 17 ? 3 + take(3) : 11 + take(7); for (let q = 0; q < n; q++) l.push(v); } } L = tree(l.slice(0, nl)); D = tree(l.slice(nl)); }
+      for (; ;) { const c = read(L); if (c < 256) { o.push(c); continue; } if (c === 256) break; const n = LB[c - 257] + take(LE[c - 257]), q = read(D), d = DB[q] + take(DE[q]); for (let z = 0; z < n; z++) o.push(o.b[o.n - d]); }
+    } i -= nb >> 3; i += 4;
+  } catch (e) { if (!o.n) throw e; } return { d: o.out, used: Math.min(i, s.length) - at };
+}
+/** Bir JPEG'in sonunu bulur; içeriğe dokunmaz. */
+export function jpegEnd(s: Uint8Array, at = 0): number { let i = at; while (i < s.length && !(s[i] === 0xff && s[i + 1] === 0xd8)) i++; i += 2; while (i < s.length) { if (s[i] !== 0xff) { i++; continue; } const m = s[i + 1]; if (m === 0xd9) return i + 2; if (m === 0 || m === 0xff || (m >= 0xd0 && m <= 0xd8)) { i += m === 0xff ? 1 : 2; continue; } i += 2 + (s[i + 2] << 8 | s[i + 3]); } return s.length; }
+export function predict(d: Uint8Array, p: number, colors: number, bpc: number, cols: number): Uint8Array {
+  if (p < 2) return d; const bpp = Math.max(1, colors * bpc >> 3), row = (colors * bpc * cols + 7) >> 3; if (p === 2) { if (bpc === 8) for (let y = 0; y + row <= d.length; y += row) for (let x = bpp; x < row; x++) d[y + x] += d[y + x - bpp]; return d; }
+  const n = Math.ceil(d.length / (row + 1)), o = new Uint8Array(n * row); for (let y = 0; y < n; y++) { const f = d[y * (row + 1)]; for (let x = 0; x < row; x++) { const v = d[y * (row + 1) + 1 + x] ?? 0, a = x >= bpp ? o[y * row + x - bpp] : 0, b = y ? o[(y - 1) * row + x] : 0, c = y && x >= bpp ? o[(y - 1) * row + x - bpp] : 0; let q = 0; if (f === 1) q = a; else if (f === 2) q = b; else if (f === 3) q = a + b >> 1; else if (f === 4) { const e = a + b - c, A = Math.abs(e - a), B = Math.abs(e - b), C = Math.abs(e - c); q = A <= B && A <= C ? a : B <= C ? b : c; } o[y * row + x] = v + q; } } return o;
+}
+/** Type 1 yazı tiplerinin gizlemesi. */
+export function decrypt(s: Uint8Array, r: number, skip: number): Uint8Array { const o = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { o[i] = s[i] ^ r >> 8; r = (s[i] + r) * 52845 + 22719 & 65535; } return o.subarray(Math.min(skip, o.length)); }

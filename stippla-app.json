@@ -1,0 +1,9 @@
+{
+  "apps": [{
+    "id": "vertex", "name": "Vertex", "tile": "vx",
+    "tagline": { "en": "Vector drawing", "tr": "Vektör çizim", "de": "Vektorgrafik" },
+    "license": "GPL-3.0",
+    "install": { "type": "nsis", "builds": "Vertex-builds", "pattern": "^Stippla Vertex_(\\d+(?:\\.\\d+)+)_x64-setup(?:-(\\d+))?\\.exe$", "product": "Stippla Vertex", "target": "Apps/Vertex" }
+  }],
+  "addons": []
+}
