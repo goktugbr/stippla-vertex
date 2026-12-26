@@ -206,7 +206,7 @@ export class Editor implements App {
   /** Görünen bölümler değişti: tuvalin boyutu da değişir. */
   lay() { this.classes(); this.ui(); this.v.resize(); }
   private classes() { const c = this.root.classList, m = this.mode; c.toggle('nopanel', !this.panel || m > 0); c.toggle('notools', this.hideT || m > 1); c.toggle('noctl', !this.p.bar || this.hideT || m > 1); c.toggle('nodocs', m > 0); c.toggle('nobar', m > 1); }
-  private fitRail() { const n = this.groups().length, h0 = this.rail.clientHeight; this.rail.classList.toggle('two', this.p.two || (h0 > 0 && n * 35 + 150 > h0)); }
+  private fitRail() { const n = this.groups().length, h0 = this.rail.clientHeight; const low = (cols: number) => h0 > 0 && Math.ceil(n / cols) * 35 + 150 > h0, three = low(2); this.rail.classList.toggle('two', !three && (this.p.two || low(1))); this.rail.classList.toggle('three', three); }
   private groups() { return GROUPS.map(g => g.filter(k => this.p.tools2.includes(k))).filter(g => g.length); }
   openFly(k: PanelId) { this.fly = this.fly === k && this.panel ? null : k; if (!this.panel) { this.panel = true; this.lay(); } else this.ui(); }
   /** İçeriği yeniler; odaktaki alan ve kaydırma yerinde kalır. */

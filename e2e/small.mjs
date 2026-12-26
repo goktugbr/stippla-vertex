@@ -1,0 +1,22 @@
+// Küçük ekran denemesi: pencereler ve düğmeler ekrana sığıyor mu. `npx vite` açıkken: node e2e/small.mjs <çıktı klasörü>
+import { chromium } from 'playwright-core';
+import { mkdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const out = process.argv[2] ?? '/tmp/v/small'; mkdirSync(out, { recursive: true });
+const b = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] }), bad = [];
+for (const [w, h] of [[1024, 720], [1093, 566], [911, 464], [1280, 672]]) for (const lang of ['en', 'tr', 'de']) {
+  const cx = await b.newContext({ viewport: { width: w, height: h }, colorScheme: 'dark' }), p = await cx.newPage(), wait = ms => p.waitForTimeout(ms); p.on('pageerror', e => bad.push(e.stack));
+  await p.addInitScript(() => localStorage.setItem('stippla-vertex-recent', JSON.stringify(Array.from({ length: 6 }, (_, i) => ({ path: `D:\\a\\${i}.stpvertex`, name: `Örnek uzun dosya adı ${i}`, time: 1.79e12, pin: false, thumb: '' })))));
+  await p.goto('http://localhost:5201/'); await p.evaluate(async l => { (await import('/src/i18n.ts')).setLang(l); }, lang); await wait(80);
+  // Ekrandaki düğme ve alanlar görünür alanda mı; kaydırılabilen bir kutunun içindekiler sayılmaz.
+  const look = async (n, sel) => { await p.screenshot({ path: `${out}/${w}x${h}-${lang}-${n}.png` }); const l = await p.evaluate(sel => { const r = []; for (const root of document.querySelectorAll(sel)) for (const e of [root, ...root.querySelectorAll('button, input, select, h2')]) { const q = e.getBoundingClientRect(); if (!q.width || !q.height || !e.checkVisibility({ visibilityProperty: true })) continue; let s = e === root ? null : e.parentElement, scrolls = false; while (s && s !== document.body) { const o = getComputedStyle(s); if (/auto|scroll/.test(o.overflowY + o.overflowX) && (s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1)) { scrolls = true; break; } s = s.parentElement; } if (!scrolls && (q.left < -1 || q.top < -1 || q.right > innerWidth + 1 || q.bottom > innerHeight + 1)) r.push(`${e.tagName}.${e.className} ${(e.textContent || e.getAttribute('aria-label') || '').slice(0, 30)} [${[q.left, q.top, q.right, q.bottom].map(Math.round)}]`); } return r; }, sel); for (const x of l) bad.push(`${w}x${h} ${lang} ${n}: ${x}`); };
+  const foot = async n => { const q = await p.locator('dialog[open] .primary').last().boundingBox(); const box = await p.locator('dialog[open]').last().boundingBox(); if (!q || q.y < box.y || q.y + q.height > box.y + box.height - 8) bad.push(`${w}x${h} ${lang} ${n}: alt düğme görünmüyor`); if (await p.locator('dialog[open]').last().evaluate(d => [...d.querySelectorAll('.dbody')].some(x => x.scrollWidth > x.clientWidth + 1))) bad.push(`${w}x${h} ${lang} ${n}: yana taşıyor`); await look(n, 'dialog[open]'); await p.keyboard.press('Escape'); await wait(60); };
+  await look('ana', 'body'); await p.locator('.home .primary').click(); await p.waitForSelector('dialog[open]'); await wait(60); await foot('yeni');
+  await p.locator('.home .nav').nth(-2).click(); await wait(100); await foot('ayarlar'); await p.locator('.home .nav').nth(-1).click(); await wait(100); await foot('hakkinda');
+  await p.locator('.home .card').first().click(); await p.waitForSelector('.work'); await wait(300); await look('is', 'body'); if (await p.locator('.toolbar').evaluate(r => r.scrollHeight > r.clientHeight + 1)) bad.push(`${w}x${h} ${lang}: araç çubuğu sığmıyor`);
+  for (const k of ['settings', 'shortcuts', 'about', 'export']) { await p.evaluate(k => void window.vertex.ed.run(k), k); await wait(200); if (await p.locator('dialog[open]').count()) await foot(k); else bad.push(`${k} açılmadı`); }
+  await p.locator('.mn').nth(2).click(); await wait(100); await look('menu', '.menu'); await p.keyboard.press('Escape'); await p.locator('.mn').nth(5).click(); await wait(100); await look('menu2', '.menu'); await p.keyboard.press('Escape');
+  await p.keyboard.press('m'); const r = await p.locator('.stage').boundingBox(); await p.mouse.move(r.x + r.width * .4, r.y + r.height * .4); await p.mouse.down(); await p.mouse.move(r.x + r.width * .6, r.y + r.height * .6, { steps: 4 }); await p.mouse.up(); await wait(100);
+  for (const k of ['F6', 'Control+t', 'Control+F9']) { await p.keyboard.press(k); await wait(120); await look('panel-' + k.replace('+', '-'), '.fly'); } await look('secili', 'body'); await cx.close();
+}
+console.log(bad.length ? bad.join('\n') : 'hepsi sığıyor'); await b.close(); assert.equal(bad.length, 0);

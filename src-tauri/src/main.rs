@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod place;
 mod system;
 
 use std::{fs, io::Write, path::{Path, PathBuf}, sync::Mutex};
-use serde::{Deserialize, Serialize};
+use place::{Area, Place};
+use serde::Serialize;
 use tauri::{ipc::{InvokeBody, Request, Response}, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const READ: &[&str] = &["stpvertex", "svg", "pdf", "ai", "eps", "png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -22,8 +24,6 @@ struct App {
 }
 #[derive(Serialize)]
 struct Startup { theme: Option<String>, language: Option<String>, file: Option<String>, recovery: bool, version: String, test: bool }
-#[derive(Serialize, Deserialize)]
-struct Place { x: i32, y: i32, w: u32, h: u32, max: bool }
 
 fn ext_ok(p: &Path, list: &[&str]) -> bool {
     p.is_absolute() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| list.contains(&e.to_ascii_lowercase().as_str()))
@@ -92,23 +92,14 @@ fn cloak(w: &tauri::WebviewWindow, on: bool) {
     #[cfg(not(windows))]
     let _ = (w, on);
 }
-/// İlk açılış: en soldaki ekranın ortası (ana ekran boş kalsın); sonrasında son yer hatırlanır.
-fn first_place(w: &tauri::WebviewWindow) -> tauri::Result<Option<Place>> {
-    let l = w.available_monitors()?;
-    if l.len() < 2 { return Ok(None); }
-    Ok(l.iter().min_by_key(|m| m.position().x).map(|m| {
-        let (a, z) = (m.work_area(), m.scale_factor());
-        let fit = |want: f64, room: u32| ((want * z) as u32).min(room.saturating_sub(40));
-        let (gw, gh) = (fit(1360.0, a.size.width), fit(860.0, a.size.height));
-        Place { x: a.position.x + (a.size.width.saturating_sub(gw) / 2) as i32, y: a.position.y + (a.size.height.saturating_sub(gh) / 2) as i32, w: gw, h: gh, max: false }
-    }))
-}
+/// Ekranın görev çubuğu dışındaki alanı, pencere çerçevesinin payı düşülmüş olarak.
+fn area(m: &tauri::window::Monitor, size: (u32, u32), scale: f64) -> Area { let (a, frame) = (m.work_area(), place::frame(size, scale, m.scale_factor())); Area { x: a.position.x, y: a.position.y, w: a.size.width.saturating_sub(frame.0), h: a.size.height.saturating_sub(frame.1), scale: m.scale_factor() } }
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let st = app.state::<App>();
     let dark = match studio(&st.root).0.as_deref() { Some("dark") => true, Some("light") => false, _ => system::prefers_dark() };
     let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).title("Stippla Vertex").decorations(false).visible(false)
-        .inner_size(1360.0, 860.0).min_inner_size(900.0, 600.0).center().enable_clipboard_access().data_directory(st.data.join("WebView"));
+        .inner_size(place::SIZE.0, place::SIZE.1).min_inner_size(place::MIN.0, place::MIN.1).center().enable_clipboard_access().data_directory(st.data.join("WebView"));
     b = b.background_color(background(dark));
     let w = b.build()?;
     cloak(&w, true);
@@ -118,12 +109,18 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         (n.len() == 4).then(|| Place { x: n[0], y: n[1], w: n[2] as u32, h: n[3] as u32, max: false })
     }).or_else(|| serde_json::from_slice(&fs::read(st.data.join("window.json")).ok()?).ok());
     let screens = w.available_monitors()?;
-    let seen = |p: &Place| screens.iter().any(|m| {
+    let seen = |p: &Place| screens.iter().find(|m| {
         let (o, s) = (m.position(), m.size());
         p.x + (p.w as i32) / 2 >= o.x && p.x + (p.w as i32) / 2 < o.x + s.width as i32 && p.y >= o.y - 20 && p.y < o.y + s.height as i32 - 60
     });
-    let place = match place { Some(p) if seen(&p) => Some(p), _ => first_place(&w)? };
-    if let Some(p) = place {
+    let frame = match (w.outer_size(), w.inner_size()) { (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)), _ => (0, 0) };
+    let from = w.scale_factor()?;
+    // İlk açılış en soldaki ekranda (ana ekran boş kalsın); sonrasında son yer hatırlanır.
+    let found = place.and_then(|p| seen(&p).map(|m| (place::keep(p, area(m, frame, from)), area(m, frame, from))))
+        .or_else(|| screens.iter().min_by_key(|m| m.position().x).map(|m| (place::first(area(m, frame, from)), area(m, frame, from))));
+    if let Some((p, a)) = found {
+        let m = place::min(a);
+        w.set_min_size(Some(tauri::LogicalSize::new(m.0, m.1)))?;
         w.set_position(tauri::PhysicalPosition::new(p.x, p.y))?;
         *st.place.lock().unwrap() = Some(p);
     }
@@ -166,7 +163,7 @@ fn save_place(w: &tauri::Window) {
     let max = w.is_maximized().unwrap_or(false);
     let file = st.data.join("window.json");
     if let (Ok(p), Ok(s)) = (w.outer_position(), w.inner_size()) {
-        if (s.width as f64) < 890.0 * scale || (s.height as f64) < 590.0 * scale { return; } // bozuk boyutu saklama
+        if (s.width as f64) < (place::MIN.0 - 10.0) * scale || (s.height as f64) < (place::MIN.1 - 10.0) * scale { return; } // bozuk boyutu saklama
         let mut n = Place { x: p.x, y: p.y, w: s.width, h: s.height, max };
         if max {
             // Büyütülmüşken eski boyutu koru; ekran bilgisi için konum yeterli.

@@ -1,6 +1,6 @@
 [package]
 name = "stippla-vertex"
-version = "0.3.3"
+version = "0.3.4"
 description = "Stippla Vertex: vector drawing"
 license = "GPL-3.0-or-later"
 edition = "2021"

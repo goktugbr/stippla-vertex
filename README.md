@@ -29,9 +29,9 @@ The setup program is written to `src-tauri/target/release/bundle/nsis`. `scripts
 | Path | Contents |
 |---|---|
 | `src/` | Interface and drawing engine (TypeScript, Canvas 2D) |
-| `src-tauri/` | Desktop shell (Tauri 2); `fonts.rs` reads the system fonts |
+| `src-tauri/` | Desktop shell (Tauri 2); `fonts.rs` reads the system fonts, `place.rs` fits the window to the screen |
 | `tests/` | Unit tests, run with `npm test` |
-| `e2e/` | Browser tests, run while `npx vite` is open: `run.mjs` (drawing), `work.mjs` (workspace), `inks.mjs` (CMYK and EPS). `pdfs.mjs`, `svgs.mjs`, `eps.mjs` and `round.mjs` measure how exactly files open. `app.mjs` tests the built app |
+| `e2e/` | Browser tests, run while `npx vite` is open: `run.mjs` (drawing), `work.mjs` (workspace), `inks.mjs` (CMYK and EPS), `small.mjs` (small screens). `pdfs.mjs`, `svgs.mjs`, `eps.mjs` and `round.mjs` measure how exactly files open. `app.mjs` tests the built app |
 | `scripts/` | Build, licence list, ink tables, hidden-desktop test |
 
 - The document unit is pt with y pointing down; 1 px = 1 pt. The interface shows mm by default.

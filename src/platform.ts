@@ -7,7 +7,7 @@ export const desktop = typeof window !== 'undefined' && isTauri();
 export interface Startup { theme: string | null; language: string | null; file: string | null; recovery: boolean; version: string; test?: boolean }
 export interface Picked { name: string; path: string | null; data: Uint8Array }
 export interface Face { id: string; family: string; weight: number; italic: boolean; index: number; post: string }
-export const startup = async (): Promise<Startup> => desktop ? invoke<Startup>('startup') : { theme: null, language: null, file: null, recovery: false, version: '0.3.3' };
+export const startup = async (): Promise<Startup> => desktop ? invoke<Startup>('startup') : { theme: null, language: null, file: null, recovery: false, version: '0.3.4' };
 export const fontList = async (): Promise<Face[]> => desktop ? invoke<Face[]>('font_list') : [];
 export const fontData = async (id: string) => new Uint8Array(await invoke<ArrayBuffer>('font_data', { id }));
 const base = (p: string) => p.split(/[\\/]/).pop()!;
